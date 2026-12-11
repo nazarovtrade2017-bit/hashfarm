@@ -175,13 +175,18 @@ const T=[
  {id:'mega',name:'Mega Farm',rar:'Легендарный',price:1000,rate:5,c:'#FFC83D',g:'rgba(255,200,61,.45)',left:'47 / 500'}];
 const TI=Object.fromEntries(T.map((t,i)=>[t.id,i]));
 const DAY=864e5, KEY='hashfarm-demo-v1';
-const fresh=()=>({bal:0,miners:[],stored:0,earned:0,friends:[],tasks:{},ops:[],speed:1,clock:0,seq:412,streak:3,xp:0});
+const fresh=()=>({bal:0,miners:[],stored:0,earned:0,friends:[],tasks:{},ops:[],speed:1,clock:0,seq:412,streak:3,xp:0,invested:0,withdrawn:0,wreq:[]});
 let S=fresh();
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&typeof s.bal==='number')S=Object.assign(fresh(),s)}catch(e){}
 let last=Date.now(), tab='mine', picked='starter';
 const $=id=>document.getElementById(id);
 const usd=v=>'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const UID=(()=>{try{const u=window.Telegram&&Telegram.WebApp&&Telegram.WebApp.initDataUnsafe&&Telegram.WebApp.initDataUnsafe.user;if(u&&u.id)return{uid:'tg'+u.id,uname:'@'+(u.username||u.first_name||('id'+u.id))};}catch(e){}let id=localStorage.getItem('hf-uid');if(!id){id='g'+Math.random().toString(36).slice(2,8);localStorage.setItem('hf-uid',id);}return{uid:id,uname:'guest-'+id.slice(1)};})();
+const api=(p,b)=>{try{return fetch(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.assign({uid:UID.uid,uname:UID.uname},b||{}))}).then(r=>r.json()).catch(()=>null);}catch(e){return Promise.resolve(null);}};
+const sync=()=>api('/api/sync',{bal:S.bal,invested:S.invested,withdrawn:S.withdrawn,miners:S.miners.length});
+const report=(type,amount,label)=>api('/api/event',{type,amount,label});
+async function checkWithdrawals(){try{const r=await fetch('/api/mywithdrawals?uid='+encodeURIComponent(UID.uid));const j=await r.json();if(!j||!j.items)return;const by={};j.items.forEach(w=>by[w.id]=w.status);let ch=false;(S.wreq||[]).forEach(w=>{if(!w.acked&&by[w.id]==='rejected'){S.bal+=w.amount;S.withdrawn-=w.amount;w.acked=true;ch=true;toast('Вывод отклонён, '+usd(w.amount)+' вернулись на баланс');}else if(!w.acked&&by[w.id]==='approved'){w.acked=true;ch=true;}});if(ch){save();sync();render();}}catch(e){}}
 const boost=()=>S.friends.length;
 const LV=[0,100,300,800];
 const bestTier=()=>S.miners.length?Math.max(...S.miners.map(m=>TI[m.t]))+1:1;
@@ -322,16 +327,16 @@ document.addEventListener('click',e=>{
   const a=b.dataset.act, t=T[TI[b.dataset.id]];
   if(b.id==='balBtn'||a==='topup')return topup();
   if(a==='close')return close();
-  if(a==='dotop'){const v=+$('amt').value.replace(',','.');if(!(v>0)||v>100000)return toast('Введите сумму от $1');S.bal+=v;op('Пополнение · '+topMethod,v);save();close();render();return toast('Баланс пополнен на '+usd(v))}
+  if(a==='dotop'){const v=+$('amt').value.replace(',','.');if(!(v>0)||v>100000)return toast('Введите сумму от $1');S.bal+=v;S.invested+=v;op('Пополнение · '+topMethod,v);report('deposit',v,'Пополнение · '+topMethod);sync();save();close();render();return toast('Баланс пополнен на '+usd(v))}
   if(a==='withdraw')return withdraw();
-  if(a==='dowd'){const v=+$('wamt').value.replace(',','.');if(!(v>=5))return toast('Минимум $5');if(v>S.bal+1e-9)return toast('Недостаточно средств');S.bal-=v;op('Вывод · на проверке',-v);save();close();render();return toast('Заявка отправлена на проверку')}
+  if(a==='dowd'){const v=+$('wamt').value.replace(',','.');if(!(v>=5))return toast('Минимум $5');if(v>S.bal+1e-9)return toast('Недостаточно средств');S.bal-=v;S.withdrawn+=v;op('Вывод · на проверке',-v);api('/api/withdraw',{amount:v}).then(j=>{if(j&&j.id){S.wreq.push({id:j.id,amount:v,acked:false});save();}});sync();save();close();render();return toast('Заявка отправлена на проверку')}
   if(a==='peek'){return}
-  if(a==='buy'){if(S.bal<t.price)return topup(t.price-S.bal);S.bal-=t.price;S.miners.push({t:t.id,n:S.seq++});op('Покупка '+t.name,-t.price);addXp(t.price);save();render();return unbox(t,'Новый майнер!')}
-  if(a==='claim'){if(S.stored<0.01)return toast('Пока нечего забирать');const v=S.stored;S.bal+=v;S.stored=0;op('Сбор добычи',v);addXp(Math.floor(v));save();render();return toast('+'+usd(v)+' на баланс')}
-  if(a==='up'){const m=S.miners[+b.dataset.i],cur=T[TI[m.t]],nx=T[TI[m.t]+1],cost=nx.price-cur.price;if(S.bal<cost)return topup(cost-S.bal);S.bal-=cost;m.t=nx.id;op('Апгрейд → '+nx.name,-cost);addXp(cost);save();render();return unbox(nx,'Апгрейд готов!')}
+  if(a==='buy'){if(S.bal<t.price)return topup(t.price-S.bal);S.bal-=t.price;S.miners.push({t:t.id,n:S.seq++});op('Покупка '+t.name,-t.price);addXp(t.price);report('buy',t.price,'Покупка '+t.name);sync();save();render();return unbox(t,'Новый майнер!')}
+  if(a==='claim'){if(S.stored<0.01)return toast('Пока нечего забирать');const v=S.stored;S.bal+=v;S.stored=0;op('Сбор добычи',v);addXp(Math.floor(v));report('claim',v,'Сбор добычи');sync();save();render();return toast('+'+usd(v)+' на баланс')}
+  if(a==='up'){const m=S.miners[+b.dataset.i],cur=T[TI[m.t]],nx=T[TI[m.t]+1],cost=nx.price-cur.price;if(S.bal<cost)return topup(cost-S.bal);S.bal-=cost;m.t=nx.id;op('Апгрейд → '+nx.name,-cost);addXp(cost);report('buy',cost,'Апгрейд → '+nx.name);sync();save();render();return unbox(nx,'Апгрейд готов!')}
   if(a==='merge'){let k=0;S.miners=S.miners.filter(m=>!(m.t==='starter'&&k<5&&++k));S.miners.push({t:'rigpro',n:S.seq++});op('Объединение 5 × Starter',0);save();render();return unbox(T[1],'Майнеры объединены!')}
   if(a==='invite'){if(S.friends.length>=3)return;S.friends.push(S.clock);addXp(30);save();render();return toast('Друг пришёл: +1% на 24 часа')}
-  if(a==='task'){const v=+b.dataset.amt;S.tasks[b.dataset.k]=1;S.bal+=v;op('Награда за задание',v);addXp(20);save();render();return toast('+'+usd(v))}
+  if(a==='task'){const v=+b.dataset.amt;S.tasks[b.dataset.k]=1;S.bal+=v;op('Награда за задание',v);addXp(20);report('task',v,'Награда за задание');sync();save();render();return toast('+'+usd(v))}
   if(a==='reset'){S=fresh();save();render();return toast('Демо сброшено')}
 });
 $('scrim').addEventListener('click',close);
@@ -354,6 +359,9 @@ setInterval(()=>{
   if(++saveTick%8===0)save();
 },250);
 $('coinIc').src=IC.coins;
+sync();checkWithdrawals();
+setInterval(()=>{sync();},30000);
+setInterval(checkWithdrawals,8000);
 render();
 }
 </script>

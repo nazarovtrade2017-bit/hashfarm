@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>HashFarm CRM — админка</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0B0D10;--card:#15181C;--line:#1E2228;--ink:#F2F4F0;--mute:#8E958B;--acc:#C6F24E}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#0B0D10;color:var(--ink);font:15px/1.45 Manrope,system-ui,sans-serif}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wrap{max-width:1040px;margin:0 auto;padding:20px 16px 60px}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.logo{width:32px;height:32px;border-radius:9px;background:var(--acc);display:grid;place-items:center}
+h1{font-size:22px;margin:0}
+.sub{color:var(--mute);font-size:13px;margin:0}
+.kpis{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+.kpi{flex:1 1 150px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}
+.kpi span{font-size:12px;color:var(--mute);font-weight:700}
+.kpi b{display:block;font-family:'JetBrains Mono',monospace;font-size:22px;margin-top:6px}
+.sec{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:16px}
+.sec h2{font-size:16px;margin:0 0 12px}
+.cash{display:flex;flex-wrap:wrap;gap:12px}
+.cash div{flex:1 1 180px;background:#0E1013;border-radius:12px;padding:12px 14px}
+.cash span{font-size:12px;color:var(--mute)}.cash b{display:block;font-family:'JetBrains Mono',monospace;font-size:17px;margin-top:4px}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--mute);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:9px 10px;border-bottom:1px solid #1A1E24;vertical-align:middle}
+tbody tr:last-child td{border-bottom:none}
+.scroll{overflow-x:auto}
+.chip{font-size:11px;font-weight:800;padding:3px 8px;border-radius:7px}
+.pending{background:#2A2312;color:#F2B84E}.approved{background:#1F2A14;color:#C6F24E}.rejected{background:#2A1618;color:#FF9A8A}
+.act{display:flex;gap:6px}
+.btn{height:32px;padding:0 12px;border-radius:9px;border:none;font-weight:800;font-size:13px}
+.ok{background:var(--acc);color:#0B0D10}.no{background:#1C1416;color:#FF9A8A;border:1px solid #3A2A2A}
+.feedrow{display:flex;align-items:center;gap:10px;font-size:13px;padding:7px 0;border-bottom:1px solid #1A1E24}
+.feedrow:last-child{border-bottom:none}
+.dot{width:8px;height:8px;border-radius:4px;flex:none}
+.login{max-width:360px;margin:12vh auto;padding:24px;background:var(--card);border:1px solid var(--line);border-radius:18px}
+.login input{width:100%;height:50px;border-radius:12px;border:1px solid #2A2F37;background:#0E1013;color:var(--ink);font:700 16px Manrope;padding:0 14px;margin:12px 0}
+.login .btn{width:100%;height:50px;font-size:15px}
+.err{color:#FF9A8A;font-size:13px;min-height:18px}
+.muted{color:var(--mute);font-size:13px}
+.demobar{background:#1A2414;border:1px solid #3B4D1F;color:#C6F24E;border-radius:12px;padding:10px 14px;font-size:13px;margin-bottom:16px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+{
+const $=id=>document.getElementById(id);
+let KEY=sessionStorage.getItem('hf-admin-key')||'';
+const usd=v=>'$'+Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const time=t=>{try{return new Date(t).toLocaleString('ru-RU',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}catch(e){return''}};
+
+function loginView(msg){
+  $('app').innerHTML=`<div class="login">
+    <div class="top"><div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0B0D10" stroke-width="2.4" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5"/></svg></div><b>HashFarm CRM</b></div>
+    <p class="muted">Вход в админку демо-проекта.</p>
+    <input id="pw" type="password" placeholder="Пароль администратора" autocomplete="current-password">
+    <div class="err" id="err">${msg||''}</div>
+    <button class="btn ok" id="go">Войти</button>
+  </div>`;
+  $('pw').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
+  $('go').onclick=async()=>{
+    const pw=$('pw').value;
+    try{const r=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:pw})});
+      const j=await r.json();
+      if(j.ok){KEY=pw;sessionStorage.setItem('hf-admin-key',pw);load();}
+      else loginView('Неверный пароль');}
+    catch(e){loginView('Ошибка сети');}
+  };
+}
+
+let timer=null;
+async function load(){
+  let j;
+  try{const r=await fetch('/api/admin/data',{headers:{'x-admin-key':KEY}});
+    if(r.status===401){sessionStorage.removeItem('hf-admin-key');return loginView('Сессия сброшена, войдите снова');}
+    j=await r.json();}
+  catch(e){$('app').innerHTML='<div class="wrap"><p class="err">Нет связи с сервером…</p></div>';return;}
+  if(!j.ok){return loginView('Ошибка доступа');}
+  render(j);
+  if(!timer)timer=setInterval(load,5000);
+}
+
+async function decide(id,action){
+  try{await fetch('/api/admin/withdraw',{method:'POST',headers:{'content-type':'application/json','x-admin-key':KEY},body:JSON.stringify({id,action})});}
+  catch(e){}
+  load();
+}
+window.__decide=decide;
+
+function render(j){
+  const k=j.kpis||{},c=j.cashbox||{};
+  const dbWarn=j.db===false?'<div class="demobar" style="background:#2A1618;border-color:#3A2A2A;color:#FF9A8A">База не подключена — проверь переменную DATABASE_URL в Railway.</div>':'';
+  const kpi=(l,v,col)=>`<div class="kpi"><span>${l}</span><b style="color:${col||'var(--ink)'}">${v}</b></div>`;
+  const colorFor=t=>t==='deposit'?'#7FC8FF':t==='buy'?'#C6F24E':t==='withdraw'?'#F2B84E':t==='claim'?'#3A4250':'#A66BFF';
+  const wrows=(j.withdrawals||[]).map(w=>`<tr>
+    <td><div style="font-weight:800">${esc(w.uname)||'—'}</div><div class="mono" style="font-size:11px;color:var(--mute)">ID ${esc(w.uid)}</div></td>
+    <td class="mono" style="font-weight:700">${usd(w.amount)}</td>
+    <td class="mono" style="color:var(--mute)">${time(w.created_at)}</td>
+    <td>${w.status==='pending'
+      ?`<div class="act"><button class="btn ok" onclick="__decide(${w.id},'approve')">Одобрить</button><button class="btn no" onclick="__decide(${w.id},'reject')">Отклонить</button></div>`
+      :`<span class="chip ${w.status}">${w.status==='approved'?'Одобрено':'Отклонено'}</span>`}</td></tr>`).join('')
+    ||`<tr><td colspan="4" class="muted">Заявок пока нет</td></tr>`;
+  const urows=(j.users||[]).map(u=>`<tr>
+    <td><div style="font-weight:700">${esc(u.uname)||'—'}</div><div class="mono" style="font-size:11px;color:var(--mute)">ID ${esc(u.uid)}</div></td>
+    <td class="mono">${usd(u.invested)}</td><td class="mono">${usd(u.bal)}</td>
+    <td class="mono">${usd(u.withdrawn)}</td><td class="mono">${u.miners||0}</td>
+    <td class="mono" style="color:var(--mute)">${time(u.updated_at)}</td></tr>`).join('')
+    ||`<tr><td colspan="6" class="muted">Пользователей пока нет</td></tr>`;
+  const feed=(j.feed||[]).map(e=>`<div class="feedrow"><span class="dot" style="background:${colorFor(e.type)}"></span>
+    <span class="mono" style="color:var(--mute);width:44px">${time(e.created_at).slice(0,5)}</span>
+    <b>${esc(e.uname)||'—'}</b><span class="muted">${esc(e.label)||esc(e.type)} ${e.amount>0?usd(e.amount):''}</span></div>`).join('')
+    ||'<div class="muted">Событий пока нет</div>';
+  $('app').innerHTML=`<div class="wrap">
+    <div class="top"><div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0B0D10" stroke-width="2.4" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5"/></svg></div>
+      <div style="flex:1"><h1>Дашборд</h1><p class="sub">Демо-данные · обновляется каждые 5 сек</p></div>
+      <button class="btn no" onclick="sessionStorage.removeItem('hf-admin-key');location.reload()">Выйти</button></div>
+    ${dbWarn}
+    <div class="demobar">Демо-режим: баланс — игровые очки. Одобрение/отклонение меняет статус заявки и не отправляет реальных денег.</div>
+    <div class="kpis">
+      ${kpi('Пользователи',k.users||0)}
+      ${kpi('Пополнено сегодня',usd(k.depToday),'#C6F24E')}
+      ${kpi('Начислено за день',usd(k.earnDay))}
+      ${kpi('Ожидает вывода',(k.pendCount||0)+' · '+usd(k.pendSum),'#F2B84E')}
+      ${kpi('Выплачено',usd(k.paid))}
+    </div>
+    <div class="sec"><h2>Касса</h2><div class="cash">
+      <div><span>Всего пополнено</span><b>${usd(c.depTotal)}</b></div>
+      <div><span>Одобрено к выводу</span><b>${usd(c.paid)}</b></div>
+      <div><span>Ожидает вывода</span><b style="color:#F2B84E">${usd(c.pendSum)}</b></div>
+    </div></div>
+    <div class="sec"><h2>Заявки на вывод</h2><div class="scroll"><table><thead><tr>
+      <th>Пользователь</th><th>Сумма</th><th>Время</th><th>Действие</th></tr></thead><tbody>${wrows}</tbody></table></div></div>
+    <div class="sec"><h2>Живая лента</h2>${feed}</div>
+    <div class="sec"><h2>Пользователи</h2><div class="scroll"><table><thead><tr>
+      <th>Пользователь</th><th>Вложил</th><th>Баланс</th><th>Вывел</th><th>Майнеры</th><th>Активность</th></tr></thead><tbody>${urows}</tbody></table></div></div>
+  </div>`;
+}
+
+if(KEY)load();else loginView('');
+}
+</script>
+</body>
+</html>
