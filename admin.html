@@ -46,10 +46,18 @@ tbody tr:last-child td{border-bottom:none}
 .err{color:#FF9A8A;font-size:13px;min-height:18px}
 .muted{color:var(--mute);font-size:13px}
 .demobar{background:#1A2414;border:1px solid #3B4D1F;color:#C6F24E;border-radius:12px;padding:10px 14px;font-size:13px;margin-bottom:16px}
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;overflow:auto;z-index:40}
+.mcard{width:100%;max-width:440px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px}
+.mrow{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-bottom:1px solid #1A1E24}
+.ctl{display:flex;gap:8px;margin-top:8px}
+.ctl input{flex:1;height:42px;border-radius:10px;border:1px solid #2A2F37;background:#0E1013;color:var(--ink);font:700 15px 'JetBrains Mono',monospace;padding:0 12px}
+.ctl .btn{height:42px}
+.lbl2{font-size:12px;color:var(--mute);font-weight:700;margin-top:14px}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="modal"></div>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -96,6 +104,39 @@ async function decide(id,action){
 }
 window.__decide=decide;
 
+function __openUser(uid){
+  const u=(window.__USERS||{})[uid];if(!u)return;
+  const row=(l,v)=>`<div class="mrow"><span class="muted">${l}</span><span class="mono">${v}</span></div>`;
+  $('modal').innerHTML=`<div class="scrim" onclick="if(event.target===this)__closeUser()"><div class="mcard">
+    <div class="top"><div style="flex:1"><h1 style="font-size:18px">${esc(u.uname)||'—'}</h1><div class="mono" style="font-size:12px;color:var(--mute)">ID ${esc(u.uid)}</div></div>
+      <button class="btn no" onclick="__closeUser()">Закрыть</button></div>
+    ${row('Кошелёк (публичный адрес)',esc(u.wallet)||'—')}
+    ${row('Баланс',usd(u.bal))}
+    ${row('Вложил',usd(u.invested))}
+    ${row('Вывел',usd(u.withdrawn))}
+    ${row('Майнеры',u.miners||0)}
+    ${row('Энергия',(u.energy==null?'—':u.energy+'%'))}
+    ${row('Буст сейчас','+'+(u.boost||0)+'%')}
+    <div class="lbl2">Начислить баланс, $</div>
+    <div class="ctl"><input id="aj-bal" inputmode="decimal" placeholder="например 50"><button class="btn ok" onclick="__adjust('${esc(u.uid)}','balance','aj-bal')">Начислить</button></div>
+    <div class="lbl2">Выдать буст, % на 24 ч</div>
+    <div class="ctl"><input id="aj-boost" inputmode="decimal" placeholder="например 5"><button class="btn ok" onclick="__adjust('${esc(u.uid)}','boost','aj-boost')">Выдать буст</button></div>
+    <div class="lbl2">Добавить энергию, %</div>
+    <div class="ctl"><input id="aj-energy" inputmode="decimal" placeholder="например 100"><button class="btn ok" onclick="__adjust('${esc(u.uid)}','energy','aj-energy')">Добавить</button></div>
+    <p class="muted" style="margin-top:14px;font-size:12px">Корректировка применится у пользователя в приложении в течение ~8 секунд. Демо: это игровые значения.</p>
+  </div></div>`;
+}
+window.__openUser=__openUser;
+function __closeUser(){$('modal').innerHTML='';}
+window.__closeUser=__closeUser;
+async function __adjust(uid,kind,inputId){
+  const v=Number(($(inputId).value||'').replace(',','.'));
+  if(!(Math.abs(v)>0))return;
+  try{await fetch('/api/admin/adjust',{method:'POST',headers:{'content-type':'application/json','x-admin-key':KEY},body:JSON.stringify({uid,kind,value:v})});}catch(e){}
+  __closeUser();load();
+}
+window.__adjust=__adjust;
+
 function render(j){
   const k=j.kpis||{},c=j.cashbox||{};
   const dbWarn=j.db===false?'<div class="demobar" style="background:#2A1618;border-color:#3A2A2A;color:#FF9A8A">База не подключена — проверь переменную DATABASE_URL в Railway.</div>':'';
@@ -109,7 +150,8 @@ function render(j){
       ?`<div class="act"><button class="btn ok" onclick="__decide(${w.id},'approve')">Одобрить</button><button class="btn no" onclick="__decide(${w.id},'reject')">Отклонить</button></div>`
       :`<span class="chip ${w.status}">${w.status==='approved'?'Одобрено':'Отклонено'}</span>`}</td></tr>`).join('')
     ||`<tr><td colspan="4" class="muted">Заявок пока нет</td></tr>`;
-  const urows=(j.users||[]).map(u=>`<tr>
+  window.__USERS={};(j.users||[]).forEach(u=>window.__USERS[u.uid]=u);
+  const urows=(j.users||[]).map(u=>`<tr style="cursor:pointer" onclick="__openUser('${esc(u.uid)}')">
     <td><div style="font-weight:700">${esc(u.uname)||'—'}</div><div class="mono" style="font-size:11px;color:var(--mute)">ID ${esc(u.uid)}</div></td>
     <td class="mono">${usd(u.invested)}</td><td class="mono">${usd(u.bal)}</td>
     <td class="mono">${usd(u.withdrawn)}</td><td class="mono">${u.miners||0}</td>

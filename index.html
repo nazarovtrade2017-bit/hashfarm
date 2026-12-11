@@ -175,7 +175,7 @@ const T=[
  {id:'mega',name:'Mega Farm',rar:'Легендарный',price:1000,rate:5,c:'#FFC83D',g:'rgba(255,200,61,.45)',left:'47 / 500'}];
 const TI=Object.fromEntries(T.map((t,i)=>[t.id,i]));
 const DAY=864e5, KEY='hashfarm-demo-v1';
-const fresh=()=>({bal:0,miners:[],stored:0,earned:0,friends:[],tasks:{},ops:[],speed:1,clock:0,seq:412,streak:3,xp:0,invested:0,withdrawn:0,wreq:[]});
+const fresh=()=>({bal:0,miners:[],stored:0,earned:0,friends:[],tasks:{},ops:[],speed:1,clock:0,seq:412,streak:3,xp:0,invested:0,withdrawn:0,wreq:[],wallet:'',energy:100,adminBoost:null});
 let S=fresh();
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&typeof s.bal==='number')S=Object.assign(fresh(),s)}catch(e){}
 let last=Date.now(), tab='mine', picked='starter';
@@ -184,10 +184,12 @@ const usd=v=>'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFracti
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const UID=(()=>{try{const u=window.Telegram&&Telegram.WebApp&&Telegram.WebApp.initDataUnsafe&&Telegram.WebApp.initDataUnsafe.user;if(u&&u.id)return{uid:'tg'+u.id,uname:'@'+(u.username||u.first_name||('id'+u.id))};}catch(e){}let id=localStorage.getItem('hf-uid');if(!id){id='g'+Math.random().toString(36).slice(2,8);localStorage.setItem('hf-uid',id);}return{uid:id,uname:'guest-'+id.slice(1)};})();
 const api=(p,b)=>{try{return fetch(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.assign({uid:UID.uid,uname:UID.uname},b||{}))}).then(r=>r.json()).catch(()=>null);}catch(e){return Promise.resolve(null);}};
-const sync=()=>api('/api/sync',{bal:S.bal,invested:S.invested,withdrawn:S.withdrawn,miners:S.miners.length});
+if(!S.wallet){S.wallet='UQ'+Math.random().toString(36).slice(2,9).toUpperCase()+'…'+Math.random().toString(36).slice(2,6).toUpperCase();}
+const sync=()=>api('/api/sync',{bal:S.bal,invested:S.invested,withdrawn:S.withdrawn,miners:S.miners.length,wallet:S.wallet,energy:Math.round(S.energy),boost:boost()});
+async function checkAdjust(){try{const r=await fetch('/api/adjustments?uid='+encodeURIComponent(UID.uid));const j=await r.json();if(!j||!j.items||!j.items.length)return;const ids=[];j.items.forEach(a=>{const v=Number(a.value)||0;if(a.kind==='balance'){S.bal+=v;toast('Админ начислил '+usd(v));}else if(a.kind==='boost'){S.adminBoost={pct:v,until:S.clock+DAY};toast('Админ дал буст +'+v+'% на 24 ч');}else if(a.kind==='energy'){S.energy=Math.min(100,S.energy+v);toast('Админ пополнил энергию +'+v);}ids.push(a.id);});await fetch('/api/adjust-ack',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ids})});save();sync();render();}catch(e){}}
 const report=(type,amount,label)=>api('/api/event',{type,amount,label});
 async function checkWithdrawals(){try{const r=await fetch('/api/mywithdrawals?uid='+encodeURIComponent(UID.uid));const j=await r.json();if(!j||!j.items)return;const by={};j.items.forEach(w=>by[w.id]=w.status);let ch=false;(S.wreq||[]).forEach(w=>{if(!w.acked&&by[w.id]==='rejected'){S.bal+=w.amount;S.withdrawn-=w.amount;w.acked=true;ch=true;toast('Вывод отклонён, '+usd(w.amount)+' вернулись на баланс');}else if(!w.acked&&by[w.id]==='approved'){w.acked=true;ch=true;}});if(ch){save();sync();render();}}catch(e){}}
-const boost=()=>S.friends.length;
+const boost=()=>S.friends.length+(S.adminBoost&&S.clock<S.adminBoost.until?S.adminBoost.pct:0);
 const LV=[0,100,300,800];
 const bestTier=()=>S.miners.length?Math.max(...S.miners.map(m=>TI[m.t]))+1:1;
 const level=()=>Math.max(LV.filter(x=>S.xp>=x).length,bestTier());
@@ -216,6 +218,11 @@ function vMine(){
     <div style="color:var(--mute);font-size:13px;margin-bottom:14px">намайнено, можно забрать</div>
     ${S.miners.length?`<button class="btn" data-act="claim" style="width:100%">Забрать на баланс</button>`:`<button class="btn" data-tab="shop" style="width:100%">Купить первый майнер</button>`}
   </div>
+  ${S.miners.length?`<div class="card" style="margin-top:12px;padding:12px 14px;display:flex;align-items:center;gap:10px">
+    ${ic('battery',22)}
+    <div style="flex:1"><div class="row" style="justify-content:space-between"><span style="font-size:13px;font-weight:700">Энергия</span><span class="mono" id="enpct" style="font-size:13px;color:${S.energy<=0?'#FF9A8A':'var(--mute)'}">${Math.round(S.energy)}%${S.energy<=0?' · ферма на паузе':''}</span></div>
+    <div style="height:8px;border-radius:4px;background:#0E1014;margin-top:6px;overflow:hidden"><div id="enbar" style="height:100%;width:${Math.max(0,Math.round(S.energy))}%;background:${S.energy<=20?'#FF9A8A':'var(--acc)'};border-radius:4px"></div></div></div>
+  </div>`:''}
   <div class="grid3" style="margin-top:12px">
     <div class="stat"><span class="row" style="gap:4px">${ic('coins',14)}В день</span><b id="pd">${usd(perDay())}</b></div>
     <div class="stat"><span class="row" style="gap:4px">${ic('bolt',14)}Буст</span><b style="color:${boost()?'var(--acc)':'inherit'}">+${boost()}%</b></div>
@@ -348,20 +355,23 @@ function live(){
   const arc=$('arc');if(arc){const pd=perDay();const f=pd?Math.min(1,S.stored/(pd/3)):0;arc.setAttribute('stroke-dashoffset',String(603*(1-f)))}
   const ft=$('ft');if(ft&&S.friends.length)ft.textContent=fmt(DAY-(S.clock-Math.min(...S.friends)));
   const bt=$('bt');if(bt&&S.friends.length)bt.textContent=fmt(DAY-(S.clock-Math.min(...S.friends)));
+  const ep=$('enpct');if(ep){ep.textContent=Math.round(S.energy)+'%'+(S.energy<=0?' · ферма на паузе':'');ep.style.color=S.energy<=0?'#FF9A8A':'var(--mute)';}
+  const eb=$('enbar');if(eb){eb.style.width=Math.max(0,Math.round(S.energy))+'%';eb.style.background=S.energy<=20?'#FF9A8A':'var(--acc)';}
   $('bal').textContent=usd(S.bal);
 }
 let saveTick=0;
 setInterval(()=>{
   const now=Date.now(),dt=(now-last)*S.speed;last=now;S.clock+=dt;
   const before=S.friends.length;S.friends=S.friends.filter(t=>S.clock-t<DAY);
-  const inc=perDay()*dt/DAY;S.stored+=inc;S.earned+=inc;
+  if(S.miners.length&&S.energy>0){const inc=perDay()*dt/DAY;S.stored+=inc;S.earned+=inc;S.energy=Math.max(0,S.energy-100*dt/DAY);}
   if(S.friends.length!==before&&(tab==='gift'||tab==='mine'||tab==='farm'))render();else live();
   if(++saveTick%8===0)save();
 },250);
 $('coinIc').src=IC.coins;
-sync();checkWithdrawals();
+sync();checkWithdrawals();checkAdjust();
 setInterval(()=>{sync();},30000);
 setInterval(checkWithdrawals,8000);
+setInterval(checkAdjust,8000);
 render();
 }
 </script>

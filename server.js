@@ -33,6 +33,16 @@ async function initDb() {
     id BIGINT AUTO_INCREMENT PRIMARY KEY, uid VARCHAR(64), uname VARCHAR(128),
     amount DECIMAL(14,2), status VARCHAR(16) DEFAULT 'pending',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, decided_at TIMESTAMP NULL)`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS adjustments(
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, uid VARCHAR(64), kind VARCHAR(16),
+    value DECIMAL(14,2), applied TINYINT DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+  // Новые колонки для существующей таблицы (ADD COLUMN IF NOT EXISTS в MySQL 8 нет — через try).
+  for (const sql of [
+    `ALTER TABLE users ADD COLUMN wallet VARCHAR(80)`,
+    `ALTER TABLE users ADD COLUMN energy INT DEFAULT 100`,
+    `ALTER TABLE users ADD COLUMN boost DECIMAL(5,1) DEFAULT 0`]) {
+    try { await pool.query(sql); } catch (e) { /* колонка уже есть */ }
+  }
   console.log('База MySQL подключена, таблицы готовы.');
 }
 initDb().catch((e) => { console.log('Ошибка базы:', e.message); pool = null; });
@@ -47,9 +57,10 @@ app.post('/api/sync', async (req, res) => {
     const b = req.body || {};
     const uid = clip(b.uid, 64); if (!uid) return res.json({ ok: false });
     await pool.query(
-      `INSERT INTO users(uid,uname,bal,invested,withdrawn,miners) VALUES(?,?,?,?,?,?)
-       ON DUPLICATE KEY UPDATE uname=VALUES(uname),bal=VALUES(bal),invested=VALUES(invested),withdrawn=VALUES(withdrawn),miners=VALUES(miners)`,
-      [uid, clip(b.uname, 128), num(b.bal), num(b.invested), num(b.withdrawn), Math.trunc(num(b.miners))]);
+      `INSERT INTO users(uid,uname,bal,invested,withdrawn,miners,wallet,energy,boost) VALUES(?,?,?,?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE uname=VALUES(uname),bal=VALUES(bal),invested=VALUES(invested),withdrawn=VALUES(withdrawn),miners=VALUES(miners),wallet=VALUES(wallet),energy=VALUES(energy),boost=VALUES(boost)`,
+      [uid, clip(b.uname, 128), num(b.bal), num(b.invested), num(b.withdrawn), Math.trunc(num(b.miners)),
+       clip(b.wallet, 80), Math.trunc(num(b.energy)), num(b.boost)]);
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false, error: e.message }); }
 });
@@ -87,6 +98,24 @@ app.get('/api/mywithdrawals', async (req, res) => {
   } catch (e) { res.json({ items: [] }); }
 });
 
+// Клиент забирает корректировки от админа (баланс/буст/энергия) и применяет их
+app.get('/api/adjustments', async (req, res) => {
+  if (!pool) return res.json({ items: [] });
+  try {
+    const [rows] = await pool.query(
+      `SELECT id,kind,value FROM adjustments WHERE uid=? AND applied=0 ORDER BY id ASC LIMIT 50`, [clip(req.query.uid, 64)]);
+    res.json({ items: rows });
+  } catch (e) { res.json({ items: [] }); }
+});
+app.post('/api/adjust-ack', async (req, res) => {
+  if (!pool) return res.json({ ok: false });
+  try {
+    const ids = (req.body && req.body.ids || []).map((x) => Math.trunc(num(x))).filter(Boolean).slice(0, 50);
+    if (ids.length) await pool.query(`UPDATE adjustments SET applied=1 WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false }); }
+});
+
 // ---------- Админка ----------
 function adminOk(req) {
   const key = req.get('x-admin-key') || '';
@@ -101,7 +130,7 @@ app.get('/api/admin/data', async (req, res) => {
   if (!pool) return res.json({ ok: true, db: false, kpis: {}, users: [], withdrawals: [], feed: [] });
   try {
     const q = async (sql, p) => (await pool.query(sql, p || []))[0];
-    const [users] = await pool.query(`SELECT uid,uname,bal,invested,withdrawn,miners,created_at,updated_at FROM users ORDER BY updated_at DESC LIMIT 200`);
+    const [users] = await pool.query(`SELECT uid,uname,bal,invested,withdrawn,miners,wallet,energy,boost,created_at,updated_at FROM users ORDER BY updated_at DESC LIMIT 200`);
     const [withdrawals] = await pool.query(`SELECT id,uid,uname,amount,status,created_at FROM withdrawals ORDER BY (status='pending') DESC, id DESC LIMIT 100`);
     const [feed] = await pool.query(`SELECT uid,uname,type,amount,label,created_at FROM events ORDER BY id DESC LIMIT 25`);
     const usersCount = (await q(`SELECT COUNT(*) c FROM users`))[0].c;
@@ -126,6 +155,21 @@ app.post('/api/admin/withdraw', async (req, res) => {
     const status = b.action === 'approve' ? 'approved' : 'rejected';
     await pool.query(`UPDATE withdrawals SET status=?, decided_at=NOW() WHERE id=? AND status='pending'`, [status, num(b.id)]);
     res.json({ ok: true, status });
+  } catch (e) { res.json({ ok: false, error: e.message }); }
+});
+// Корректировка участника: kind = balance | boost | energy, value — число
+app.post('/api/admin/adjust', async (req, res) => {
+  if (!adminOk(req)) return res.status(401).json({ ok: false });
+  if (!pool) return res.json({ ok: false });
+  try {
+    const b = req.body || {};
+    const uid = clip(b.uid, 64); const kind = clip(b.kind, 16); const value = num(b.value);
+    if (!uid || !['balance', 'boost', 'energy'].includes(kind)) return res.json({ ok: false });
+    await pool.query(`INSERT INTO adjustments(uid,kind,value) VALUES(?,?,?)`, [uid, kind, value]);
+    const lbl = kind === 'balance' ? 'Начисление баланса' : kind === 'boost' ? 'Буст от админа' : 'Энергия от админа';
+    await pool.query(`INSERT INTO events(uid,uname,type,amount,label) VALUES(?,?,?,?,?)`,
+      [uid, '', 'admin', kind === 'balance' ? value : 0, lbl + ' +' + value]);
+    res.json({ ok: true });
   } catch (e) { res.json({ ok: false, error: e.message }); }
 });
 
